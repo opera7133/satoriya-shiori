@@ -20,16 +20,38 @@
 static const wchar_t TAMA_CLASSNAME[] = L"TamaWndClass";
 static const wchar_t RECV_CLASSNAME[] = L"れしば";
 
-int Sender::nest_object::sm_nest = 0;
+// 現在選ばれている Sender。NULL なら既定のもの
+static Sender* g_current_sender = NULL;
 
 Sender& GetSender()
 {
+	if ( g_current_sender ) {
+		return *g_current_sender;
+	}
 	static Sender send;
 	return send;
 }
 
+Sender* SetCurrentSender(Sender* i_sender)
+{
+	Sender* prev = g_current_sender;
+	g_current_sender = i_sender;
+	return prev;
+}
+
+Sender::nest_object::nest_object(int i_nest) : m_sender(&GetSender()), m_nest(i_nest)
+{
+	m_sender->add_nest(m_nest);
+}
+
+Sender::nest_object::~nest_object()
+{
+	m_sender->add_nest(-m_nest);
+}
+
 Sender::Sender()
 {
+	m_nest_count = 0;
 	delay_send_event_max = 0;
 	delay_send_string_max = 200;
 
@@ -37,7 +59,6 @@ Sender::Sender()
 	sm_buffering_flag = false;
 
 	is_do_auto_initialize = false;
-	nest_object::sm_nest = 0;
 	sm_loghandler = NULL;
 #ifndef POSIX
 	sm_receiver_window = NULL;
@@ -145,7 +166,7 @@ bool Sender::auto_init()
 // レシーバウィンドウにメッセージを送信
 bool Sender::send(int mode,const wchar_t* iString)
 {
-	const int nest = nest_object::count();
+	const int nest = m_nest_count;
 	wchar_t *theBuf = buffer_to_send;
 	
 	if ( nest>0 ) {
@@ -206,7 +227,7 @@ bool Sender::send_to_window(const int mode,const wchar_t* theBuf)
 	if ( !auto_init() ) { return false; }
 	
 	COPYDATASTRUCT cds;
-	DWORD ret_dword = 0;
+	SMTO_RESULT ret_dword = 0;
 
 	std::string mbstr;
 	std::wstring wstr;
@@ -215,7 +236,7 @@ bool Sender::send_to_window(const int mode,const wchar_t* theBuf)
 		// れしばはSJISのみ対応
 		mbstr = WtoSJIS(theBuf);
 		cds.dwData = 0;
-		cds.cbData = mbstr.size()+1;
+		cds.cbData = (DWORD)(mbstr.size()+1);
 		cds.lpData = const_cast<char*>(mbstr.c_str());
 	}
 	else /*MODE_TAMA*/ {
@@ -228,7 +249,7 @@ bool Sender::send_to_window(const int mode,const wchar_t* theBuf)
 			wstr += L"\n";
 		}
 
-		cds.cbData = (wstr.size()+1) * sizeof(wchar_t);
+		cds.cbData = (DWORD)((wstr.size()+1) * sizeof(wchar_t));
 		cds.lpData = const_cast<wchar_t*>(wstr.c_str());
 	}
 

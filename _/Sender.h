@@ -11,8 +11,18 @@
 #include      <wchar.h>
 using std::wstring;
 
-#ifndef POSIX
+#ifdef POSIX
+// ウィンドウハンドルと整数の変換用。POSIX では long がポインタと同じ大きさ
+typedef long INT_PTR;
+#else
 #include <windows.h> // for HWND
+
+// SendMessageTimeout の結果の型。64bit では DWORD_PTR（古い SDK には DWORD_PTR が無い）
+#ifdef GWLP_USERDATA
+typedef DWORD_PTR SMTO_RESULT;
+#else
+typedef DWORD SMTO_RESULT;
+#endif
 #endif
 
 namespace SenderConst {
@@ -100,7 +110,13 @@ public:
 
 class Sender;
 
+// 現在のインスタンスの Sender を返す。何も選ばれていなければ、DLL に1つだけの既定の Sender。
 extern Sender& GetSender();
+
+// GetSender() が返す Sender を差し替える（NULL で既定の Sender に戻す）。
+// マルチインスタンスのホストが、呼び出しの間だけインスタンス専用の Sender を選ぶために使う。
+// 戻り値は直前に選ばれていたもの（既定なら NULL）。
+extern Sender* SetCurrentSender(Sender* i_sender);
 
 // Set_loghandler で渡されるログのコールバック（YAYA互換）
 typedef void (*sender_loghandler)(const wchar_t *str, int mode, int id);
@@ -136,29 +152,37 @@ class Sender
 	bool sm_buffering_flag;		// バッファリングモード
 	bool is_do_auto_initialize;
 
-	Sender();
-
 	bool initialize();
 	bool send_to_window(const int mode,const wchar_t* text);
 
 	bool auto_init();
 
+	// ログ表示のネストの深さ（nest_object が増減する）。実体ごとの Sender が持つので、実体をまたいだ入れ子でも混ざらない
+	int m_nest_count;
+
 	friend Sender& GetSender();
 public:
+	// 通常は GetSender() の既定の1つを使う。マルチインスタンスのホストだけが、インスタンスごとに作る。
+	Sender();
 	~Sender();
 
-	// このクラスのインスタンスのライフタイムに合わせ、ログ表示の際にネストを行う
+	// このクラスのインスタンスのライフタイムに合わせ、ログ表示の際にネストを行う。
+	// 作った時点の GetSender()（現在の実体の Sender）の深さを増減する。
 	class nest_object
 	{
-		friend Sender;
-
-		static int sm_nest;
+		Sender* m_sender;
 		int m_nest;
+
+		nest_object(const nest_object&);
+		nest_object& operator=(const nest_object&);
 	public:
-		nest_object(int i_nest) : m_nest(i_nest) { sm_nest += m_nest; }
-		~nest_object() { sm_nest -= m_nest; }
-		static int count() { return sm_nest; }
+		nest_object(int i_nest);
+		~nest_object();
 	};
+
+	// ログ表示のネストの深さ。nest_object が増減に使う
+	void add_nest(int i_delta) { m_nest_count += i_delta; }
+	int get_nest() const { return m_nest_count; }
 
 	bool reinit(bool isEnable);
 #ifndef POSIX
